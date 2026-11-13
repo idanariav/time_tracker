@@ -3,6 +3,9 @@ package com.idanariav.timetracker.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.DayOfWeek
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 data class Settings(
     val minFilterEnabled: Boolean = true,
@@ -12,6 +15,8 @@ data class Settings(
     val groupActivities: Boolean = true,
     /** Track tab: smaller tiles so more fit on screen. */
     val compactGrid: Boolean = false,
+    /** First day of the week for week periods and day pickers; defaults to the locale's. */
+    val weekStart: DayOfWeek = WeekFields.of(Locale.getDefault()).firstDayOfWeek,
 ) {
     /** Entries shorter than this many ms are ignored in goals/analysis (0 = keep all). */
     val minMs: Long get() = if (minFilterEnabled) minFilterSeconds * 1000L else 0L
@@ -28,6 +33,7 @@ class Prefs(context: Context) {
         notificationEnabled = sp.getBoolean("notificationEnabled", true),
         groupActivities = sp.getBoolean("groupActivities", true),
         compactGrid = sp.getBoolean("compactGrid", false),
+        weekStart = sp.getInt("weekStart", 0).takeIf { it in 1..7 }?.let { DayOfWeek.of(it) } ?: Settings().weekStart,
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -38,6 +44,7 @@ class Prefs(context: Context) {
             .putBoolean("notificationEnabled", s.notificationEnabled)
             .putBoolean("groupActivities", s.groupActivities)
             .putBoolean("compactGrid", s.compactGrid)
+            .putInt("weekStart", s.weekStart.value)
             .apply()
         state.value = s
     }

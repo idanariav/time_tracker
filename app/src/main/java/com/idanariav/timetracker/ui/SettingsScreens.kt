@@ -17,6 +17,9 @@ import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Trash2
 import android.Manifest
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 import android.content.Intent
 import android.nfc.NfcAdapter
 import android.os.Build
@@ -27,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -171,6 +175,23 @@ fun SettingsScreen(onBack: () -> Unit, push: (Route) -> Unit) {
                         Switch(s.compactGrid, onCheckedChange = { v -> Graph.prefs.update { it.copy(compactGrid = v) } })
                     },
                 )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Week starts on") },
+                    supportingContent = { Text("For weekly analysis and rule day pickers") },
+                )
+            }
+            item {
+                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY, DayOfWeek.MONDAY).forEach { d ->
+                        FilterChip(
+                            selected = s.weekStart == d,
+                            onClick = { Graph.prefs.update { it.copy(weekStart = d) } },
+                            label = { Text(d.getDisplayName(TextStyle.FULL, Locale.getDefault())) },
+                        )
+                    }
+                }
             }
             item {
                 ListItem(
@@ -645,19 +666,23 @@ private fun GroupDialog(initial: Group, onDismiss: () -> Unit) {
 
 // ---------------------------------------------------------------- Rules
 
-private val DayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
+/** Index = Rule.days bit (Monday = bit 0). */
+private val DayLabels = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+
+/** Rule.days bit indices in display order, starting from [weekStart]. */
+private fun dayBitsFrom(weekStart: DayOfWeek) = (0 until 7).map { (weekStart.value - 1 + it) % 7 }
 
 private fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
 
 /** "22:00 – 02:00 · every day" for time rules, "While Work is running" for activity rules. */
-private fun Rule.triggerText(byId: Map<Long, ActivityItem>): String {
+private fun Rule.triggerText(byId: Map<Long, ActivityItem>, weekStart: DayOfWeek): String {
     afterActivityId?.let { return "While ${byId[it]?.name ?: "(deleted)"} is running" }
     val time = if (startMinute == endMinute) "All day" else TimeFmt.range(hm(startMinute), hm(endMinute))
     val d = when (days) {
         Rule.ALL_DAYS -> "every day"
         0b0011111 -> "weekdays"
         0b1100000 -> "weekends"
-        else -> DayLetters.filterIndexed { i, _ -> days and (1 shl i) != 0 }.joinToString(" ")
+        else -> dayBitsFrom(weekStart).filter { days and (1 shl it) != 0 }.joinToString(" ") { DayLabels[it] }
     }
     return "$time · $d"
 }
@@ -669,6 +694,7 @@ fun RulesScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val byId = acts.associateBy { it.id }
     var editing by remember { mutableStateOf<Rule?>(null) }
+    val weekStart = Graph.prefs.settings.collectAsState().value.weekStart
     SubScreen(
         "Smart suggestions", onBack,
         fab = { editing = Rule(suggestIds = emptyList(), startMinute = 22 * 60, endMinute = 6 * 60) },
@@ -697,7 +723,7 @@ fun RulesScreen(onBack: () -> Unit) {
                             ) { Icon(Lucide.Clock, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer) }
                         }
                     },
-                    headlineContent = { Text(r.triggerText(byId)) },
+                    headlineContent = { Text(r.triggerText(byId, weekStart)) },
                     supportingContent = {
                         Text("Suggest: " + r.suggestIds.mapNotNull { byId[it]?.name }.ifEmpty { listOf("nothing") }.joinToString(", "))
                     },
@@ -709,12 +735,12 @@ fun RulesScreen(onBack: () -> Unit) {
         }
     }
     val groups by remember { Graph.dao.groups() }.collectAsState(emptyList())
-    editing?.let { RuleDialog(it, acts.filter { a -> !a.archived }, groups) { editing = null } }
+    editing?.let { RuleDialog(it, acts.filter { a -> !a.archived }, groups, weekStart) { editing = null } }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Group>, onDismiss: () -> Unit) {
+private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Group>, weekStart: DayOfWeek, onDismiss: () -> Unit) {
     var pickTrigger by remember { mutableStateOf(false) }
     var pickSuggest by remember { mutableStateOf(false) }
     val actById = acts.associateBy { it.id }
@@ -757,9 +783,22 @@ private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Gro
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text("On", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        DayLetters.forEachIndexed { i, l ->
-                            FilterChip(days and (1 shl i) != 0, { days = days xor (1 shl i) }, label = { Text(l) })
+                    // One fixed row of equal cells: chips wrapped in the narrow dialog, splitting the weekend.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        dayBitsFrom(weekStart).forEach { i ->
+                            val l = DayLabels[i]
+                            val on = days and (1 shl i) != 0
+                            Box(
+                                Modifier.weight(1f).aspectRatio(1f).clip(CircleShape)
+                                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { days = days xor (1 shl i) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    l, style = MaterialTheme.typography.labelMedium,
+                                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

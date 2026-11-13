@@ -70,7 +70,8 @@ fun AnalysisScreen(padding: PaddingValues) {
     var anchor by rememberSaveable { mutableStateOf(LocalDate.now()) }
     var view by rememberSaveable { mutableStateOf(View.ACTIVITIES) }
     var expanded by remember { mutableStateOf(setOf<Long>()) }
-    val period = Period(kind, anchor)
+    val weekStart = Graph.prefs.settings.collectAsState().value.weekStart
+    val period = Period(kind, anchor, weekStart)
     val from = period.startMillis()
     val to = period.endMillis()
     val sessions by remember(from, to) { Graph.dao.sessionsIn(from, to) }.collectAsState(emptyList())
