@@ -33,3 +33,11 @@ fun <K> totalsBy(
 
 fun totalsByActivity(sessions: List<Session>, from: Long, to: Long, now: Long, minMs: Long): Map<Long, Long> =
     totalsBy(sessions, from, to, now, minMs) { it.activityId }
+
+/**
+ * Time spent on [running]'s activity inside [from, to) — e.g. today — including the running session itself.
+ * [running] is passed separately so the total is right even if [sessions] hasn't caught up with it yet.
+ */
+fun activityTotalMs(sessions: List<Session>, running: Session, from: Long, to: Long, now: Long): Long =
+    (sessions.filter { it.activityId == running.activityId && it.id != running.id } + running)
+        .sumOf { it.clippedMs(from, to, now) }

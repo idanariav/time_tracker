@@ -17,6 +17,23 @@ import java.time.ZoneOffset
 private const val M = 60_000L
 private val UTC = ZoneOffset.UTC
 
+class ActivityTotalTest {
+    @Test fun totalContinuesAcrossSwitchesWhileCurrentRestarts() {
+        val read1 = Session(1, 10, 0, 5 * M)
+        val other = Session(2, 20, 5 * M, 8 * M)
+        val read2 = Session(3, 10, 8 * M, null)
+        val now = 9 * M
+        assertEquals(1 * M, read2.durationMs(now))
+        assertEquals(6 * M, activityTotalMs(listOf(read1, other, read2), read2, 0, 1440 * M, now))
+    }
+
+    @Test fun countsOnlyTheDayAndIncludesRunningEvenIfListIsStale() {
+        val yesterday = Session(1, 10, -10 * M, 2 * M) // 2 min fall inside the day
+        val running = Session(5, 10, 30 * M, null)
+        assertEquals(7 * M, activityTotalMs(listOf(yesterday), running, 0, 1440 * M, 35 * M))
+    }
+}
+
 class OverlapTest {
     @Test fun editedInsideRunningSplitsIt() {
         val running = Session(1, 10, startTime = 0, endTime = null)

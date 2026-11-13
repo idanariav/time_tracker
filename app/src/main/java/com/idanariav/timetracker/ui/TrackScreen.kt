@@ -58,7 +58,10 @@ import com.composables.icons.lucide.Square
 import com.idanariav.timetracker.data.ActivityItem
 import com.idanariav.timetracker.data.Session
 import com.idanariav.timetracker.domain.OTHER_GROUP
+import com.idanariav.timetracker.domain.activityTotalMs
 import com.idanariav.timetracker.domain.formatElapsed
+import com.idanariav.timetracker.domain.startMillis
+import com.idanariav.timetracker.domain.toLocalDate
 import com.idanariav.timetracker.domain.hasUngrouped
 import com.idanariav.timetracker.tracking.Change
 import com.idanariav.timetracker.tracking.Graph
@@ -202,12 +205,16 @@ private fun RunningBar(running: Session?, act: ActivityItem?, onStop: () -> Unit
             return@Card
         }
         val now = rememberNow(1000)
+        val today = now.toLocalDate()
+        val todays by remember(today) { Graph.dao.sessionsIn(today.startMillis(), today.plusDays(1).startMillis()) }
+            .collectAsState(emptyList())
+        val total = activityTotalMs(todays, running, today.startMillis(), today.plusDays(1).startMillis(), now)
         Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBadge(act.icon, act.color, 40.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(act.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${formatElapsed(now - running.startTime)} · since ${TimeFmt.dayTime(running.startTime)}",
+                    "Current ${formatElapsed(now - running.startTime)} · Total ${formatElapsed(total)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

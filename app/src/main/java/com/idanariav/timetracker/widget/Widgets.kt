@@ -66,10 +66,12 @@ import com.idanariav.timetracker.data.Group
 import com.idanariav.timetracker.data.Session
 import com.idanariav.timetracker.domain.groupActivities
 import com.idanariav.timetracker.domain.filterByGroup
+import com.idanariav.timetracker.domain.activityTotalMs
+import com.idanariav.timetracker.domain.startMillis
+import java.time.LocalDate
 import com.idanariav.timetracker.tracking.Graph
 import com.idanariav.timetracker.ui.MainActivity
 import com.idanariav.timetracker.ui.QuickPickActivity
-import com.idanariav.timetracker.ui.TimeFmt
 import com.idanariav.timetracker.ui.iconBitmap
 import com.idanariav.timetracker.ui.vectorBitmap
 
@@ -138,23 +140,32 @@ private fun WidgetFrame(opacity: Int, content: @Composable () -> Unit) {
 }
 
 /**
- * Live elapsed time since [startTime]. A RemoteViews Chronometer ticks on the launcher side, so
- * the count stays right between (rate-limited) widget updates. Its base is on the elapsedRealtime
- * clock, derived from wall-clock elapsed time at render; a reboot re-renders widgets (BootReceiver).
+ * Live count up from [elapsedMs] (as of render), shown through [format] ("Total %s"). A RemoteViews
+ * Chronometer ticks on the launcher side, so the count stays right between (rate-limited) widget
+ * updates. Its base is on the elapsedRealtime clock; a reboot re-renders widgets (BootReceiver).
  */
 @Composable
-private fun ElapsedChronometer(startTime: Long) {
+private fun ElapsedChronometer(elapsedMs: Long, format: String) {
     val context = LocalContext.current
-    val base = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - startTime)
+    val base = SystemClock.elapsedRealtime() - elapsedMs
     val views = RemoteViews(context.packageName, R.layout.widget_chronometer).apply {
-        setChronometer(R.id.chrono, base, null, true)
+        setChronometer(R.id.chrono, base, format, true)
     }
     // Without an explicit wrap, the embedded view fills the row and squeezes out the name/Stop.
     AndroidRemoteViews(views, GlanceModifier.wrapContentWidth().wrapContentHeight())
 }
 
+/** Today's sessions, for the header's per-activity total. */
 @Composable
-private fun CurrentHeader(running: Session?, current: ActivityItem?) {
+private fun todaySessions(): List<Session> {
+    val today = LocalDate.now()
+    val sessions by remember(today) { Graph.dao.sessionsIn(today.startMillis(), today.plusDays(1).startMillis()) }
+        .collectAsState(emptyList())
+    return sessions
+}
+
+@Composable
+private fun CurrentHeader(running: Session?, current: ActivityItem?, today: List<Session>) {
     Row(GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (running != null && current != null) {
             WidgetIcon(current.icon, GlanceTheme.colors.onSurface, 18)
@@ -167,11 +178,12 @@ private fun CurrentHeader(running: Session?, current: ActivityItem?) {
             modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>()),
         )
         if (running != null) {
-            ElapsedChronometer(running.startTime)
-            Text(
-                " · since ${TimeFmt.clock(running.startTime)}",
-                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
-            )
+            val now = System.currentTimeMillis()
+            val day = LocalDate.now()
+            val total = activityTotalMs(today, running, day.startMillis(), day.plusDays(1).startMillis(), now)
+            ElapsedChronometer(now - running.startTime, "Current %s")
+            Text(" · ", style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp))
+            ElapsedChronometer(total, "Total %s")
             Spacer(GlanceModifier.width(8.dp))
             Text(
                 "■ Stop",
@@ -239,6 +251,7 @@ class ActivityWidget : GlanceAppWidget() {
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val groups by remember { Graph.dao.groups() }.collectAsState(emptyList())
             val running by remember { Graph.dao.running() }.collectAsState(null)
+            val today = todaySessions()
             val current = acts.firstOrNull { it.id == running?.activityId }
             val cols = ((LocalSize.current.width.value - 16f) / t.cell).toInt().coerceIn(1, 8)
             val shownGroups = prefs[WidgetPrefs.GROUP_IDS].orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
@@ -249,7 +262,7 @@ class ActivityWidget : GlanceAppWidget() {
             val sections = groupActivities(visible, groups, grouped)
             GlanceTheme {
                 WidgetFrame(opacity) {
-                    CurrentHeader(running, current)
+                    CurrentHeader(running, current, today)
                     Spacer(GlanceModifier.height(4.dp))
                     LazyColumn(GlanceModifier.fillMaxSize()) {
                         var itemId = 1L
@@ -280,13 +293,14 @@ class SmartWidget : GlanceAppWidget() {
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val running by remember { Graph.dao.running() }.collectAsState(null)
             val suggestions by remember { Graph.suggestionFlow(12) }.collectAsState(emptyList())
+            val today = todaySessions()
             val current = acts.firstOrNull { it.id == running?.activityId }
             val size = LocalSize.current
             val cols = ((size.width.value - 16f) / (t.cell + 8f)).toInt().coerceIn(1, 6)
             val rows = ((size.height.value - 40f) / (t.height + 6f)).toInt().coerceIn(1, 4)
             GlanceTheme {
                 WidgetFrame(opacity) {
-                    CurrentHeader(running, current)
+                    CurrentHeader(running, current, today)
                     Spacer(GlanceModifier.height(4.dp))
                     suggestions.take(cols * rows).chunked(cols).forEach { line ->
                         TileRow(line, cols, null, t)
