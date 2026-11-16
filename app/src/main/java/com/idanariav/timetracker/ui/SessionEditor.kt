@@ -51,7 +51,8 @@ private const val MIN = 60_000L
 
 /**
  * Add/edit a log entry. Start/end get ±15/30 nudges plus anchors:
- * "Last" = end of the previous entry, "Next" = start of the following entry, "Now".
+ * Start "Last" = end of the previous entry; End "Last" = latest end logged by any other entry;
+ * "Next" = start of the following entry; "Now".
  * Saving trims or splits whatever it overlaps (see planOverlaps).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -69,12 +70,14 @@ fun SessionEditorSheet(initial: Session, onDismiss: () -> Unit) {
     var note by remember { mutableStateOf(initial.note) }
     var prevEnd by remember { mutableStateOf<Long?>(null) }
     var nextStart by remember { mutableStateOf<Long?>(null) }
+    var lastEnd by remember { mutableStateOf<Long?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(initial) {
         prevEnd = Graph.dao.prevEnd(initial.startTime, initial.id)
         nextStart = initial.endTime?.let { Graph.dao.nextStart(it, initial.id) }
+        lastEnd = Graph.dao.prevEnd(System.currentTimeMillis(), initial.id)
         loaded = true
     }
 
@@ -114,7 +117,7 @@ fun SessionEditorSheet(initial: Session, onDismiss: () -> Unit) {
 
             TimeAdjuster(
                 label = "Start", value = start, onChange = { start = it }, now = now,
-                anchorLabel = "Last", anchor = prevEnd,
+                anchors = listOf("Last" to prevEnd),
                 onPicked = { h, m -> start = withTimeOfDay(start, h, m) },
             )
 
@@ -126,7 +129,7 @@ fun SessionEditorSheet(initial: Session, onDismiss: () -> Unit) {
             } else {
                 TimeAdjuster(
                     label = "End", value = end!!, onChange = { end = it }, now = now,
-                    anchorLabel = "Next", anchor = nextStart,
+                    anchors = listOf("Last" to lastEnd?.takeIf { it > start }, "Next" to nextStart),
                     onPicked = { h, m -> end = endTimeAfter(start, h, m) },
                 )
             }
@@ -193,8 +196,7 @@ private fun TimeAdjuster(
     value: Long,
     onChange: (Long) -> Unit,
     now: Long,
-    anchorLabel: String,
-    anchor: Long?,
+    anchors: List<Pair<String, Long?>>,
     onPicked: (Int, Int) -> Unit,
 ) {
     var picking by remember { mutableStateOf(false) }
@@ -207,7 +209,9 @@ private fun TimeAdjuster(
         }
         val small = PaddingValues(horizontal = 10.dp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (anchor != null) OutlinedButton(onClick = { onChange(anchor) }, contentPadding = small) { Text(anchorLabel) }
+            anchors.forEach { (name, at) ->
+                if (at != null) OutlinedButton(onClick = { onChange(at) }, contentPadding = small) { Text(name) }
+            }
             listOf(-30, -15, 15, 30).forEach { m ->
                 FilledTonalButton(onClick = { onChange(value + m * MIN) }, contentPadding = small) {
                     Text(if (m > 0) "+$m" else "−${-m}")

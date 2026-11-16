@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -49,6 +51,8 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.lifecycle.lifecycleScope
+import com.composables.icons.lucide.Circle
+import com.composables.icons.lucide.Lucide
 import com.idanariav.timetracker.ui.AppTheme
 import com.idanariav.timetracker.data.Group
 import com.idanariav.timetracker.domain.OTHER_GROUP
@@ -59,7 +63,7 @@ import androidx.compose.material3.FilterChip
 import com.idanariav.timetracker.ui.Palette
 import kotlinx.coroutines.launch
 
-private enum class WidgetKind(val title: String, val hasCompact: Boolean, val hasGrouping: Boolean) {
+private enum class WidgetKind(val title: String, val hasTiles: Boolean, val hasGrouping: Boolean) {
     ACTIVITIES("Activities widget", true, true),
     SMART("Smart suggestions widget", true, false),
     QUICK("Quick pick widget", false, false),
@@ -95,24 +99,26 @@ class WidgetConfigActivity : ComponentActivity() {
             }.getOrNull()
             val opacity = prefs?.get(WidgetPrefs.OPACITY) ?: WidgetPrefs.DEFAULT_OPACITY
             val compact = prefs?.get(WidgetPrefs.COMPACT) ?: false
+            val transparency = prefs?.get(WidgetPrefs.TILE_TRANSPARENCY) ?: 0
             val grouped = prefs?.get(WidgetPrefs.GROUPED) ?: true
             val groupIds = prefs?.get(WidgetPrefs.GROUP_IDS).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet()
             val groups = Graph.dao.groupsOnce()
             setContent {
                 AppTheme {
-                    ConfigScreen(kind, opacity, compact, grouped, groups, groupIds, onCancel = { finish() }) { o, c, g, ids ->
-                        commit(kind, o, c, g, ids)
+                    ConfigScreen(kind, opacity, transparency, compact, grouped, groups, groupIds, onCancel = { finish() }) { o, tr, c, g, ids ->
+                        commit(kind, o, tr, c, g, ids)
                     }
                 }
             }
         }
     }
 
-    private fun commit(kind: WidgetKind, opacity: Int, compact: Boolean, grouped: Boolean, groupIds: Set<Long>) {
+    private fun commit(kind: WidgetKind, opacity: Int, transparency: Int, compact: Boolean, grouped: Boolean, groupIds: Set<Long>) {
         lifecycleScope.launch {
             val glanceId = GlanceAppWidgetManager(this@WidgetConfigActivity).getGlanceIdBy(appWidgetId)
             updateAppWidgetState(this@WidgetConfigActivity, glanceId) { p: MutablePreferences ->
                 p[WidgetPrefs.OPACITY] = opacity
+                p[WidgetPrefs.TILE_TRANSPARENCY] = transparency
                 p[WidgetPrefs.COMPACT] = compact
                 p[WidgetPrefs.GROUPED] = grouped
                 p[WidgetPrefs.GROUP_IDS] = groupIds.joinToString(",")
@@ -134,15 +140,17 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun ConfigScreen(
     kind: WidgetKind,
     initOpacity: Int,
+    initTransparency: Int,
     initCompact: Boolean,
     initGrouped: Boolean,
     groups: List<Group>,
     initGroupIds: Set<Long>,
     onCancel: () -> Unit,
-    onSave: (opacity: Int, compact: Boolean, grouped: Boolean, groupIds: Set<Long>) -> Unit,
+    onSave: (opacity: Int, transparency: Int, compact: Boolean, grouped: Boolean, groupIds: Set<Long>) -> Unit,
 ) {
     var groupIds by remember { mutableStateOf(initGroupIds) }
     var opacity by remember { mutableIntStateOf(initOpacity) }
+    var transparency by remember { mutableIntStateOf(initTransparency) }
     var compact by remember { mutableStateOf(initCompact) }
     var grouped by remember { mutableStateOf(initGrouped) }
 
@@ -159,11 +167,13 @@ private fun ConfigScreen(
             Column(Modifier.fillMaxWidth().padding(20.dp).verticalScroll(rememberScrollState())) {
                 Text(kind.title, style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(16.dp))
-                Preview(opacity, compact)
+                Preview(opacity, if (kind.hasTiles) transparency else 0, compact)
                 Spacer(Modifier.height(16.dp))
                 Text("Background opacity: $opacity%", style = MaterialTheme.typography.labelLarge)
                 Slider(value = opacity.toFloat(), onValueChange = { opacity = it.toInt() }, valueRange = 0f..100f)
-                if (kind.hasCompact) {
+                if (kind.hasTiles) {
+                    Text("Activity tile transparency: $transparency%", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = transparency.toFloat(), onValueChange = { transparency = it.toInt() }, valueRange = 0f..100f)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Compact tiles", Modifier.weight(1f))
                         Switch(compact, { compact = it })
@@ -194,16 +204,16 @@ private fun ConfigScreen(
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
-                    Button(onClick = { onSave(opacity, compact, grouped, groupIds) }) { Text("Save") }
+                    Button(onClick = { onSave(opacity, transparency, compact, grouped, groupIds) }) { Text("Save") }
                 }
             }
         }
     }
 }
 
-/** Mock wallpaper with a widget surface at the chosen opacity on top. */
+/** Mock wallpaper with a widget surface at the chosen opacity on top, and tiles at the chosen transparency. */
 @Composable
-private fun Preview(opacity: Int, compact: Boolean) {
+private fun Preview(opacity: Int, transparency: Int, compact: Boolean) {
     val surface = MaterialTheme.colorScheme.surfaceContainer
     Box(
         Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(16.dp))
@@ -218,8 +228,12 @@ private fun Preview(opacity: Int, compact: Boolean) {
             Palette.take(if (compact) 6 else 4).forEach { c ->
                 Box(
                     Modifier.weight(1f).height(if (compact) 32.dp else 44.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Color(c).copy(alpha = 0.5f)),
-                )
+                        .background(Color(c).copy(alpha = 0.5f * (1f - transparency / 100f))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Stand-in for the activity icon, which stays visible at any transparency.
+                    Icon(Lucide.Circle, null, Modifier.size(if (compact) 14.dp else 18.dp), tint = MaterialTheme.colorScheme.onSurface)
+                }
             }
         }
     }

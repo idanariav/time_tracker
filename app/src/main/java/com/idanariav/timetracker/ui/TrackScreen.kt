@@ -68,7 +68,7 @@ import com.idanariav.timetracker.tracking.Graph
 import kotlinx.coroutines.launch
 
 /**
- * Pinned header (running bar, search, group chips) above a scrolling tile grid, so finding one
+ * Pinned header (running bar, search, group chips, suggestions) above a scrolling tile grid, so finding one
  * of dozens of activities is a search or a group tap away. Search spans all groups.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -125,30 +125,27 @@ fun TrackScreen(padding: PaddingValues, snackbar: SnackbarHostState, onEditActiv
                 Modifier.padding(top = 6.dp),
             )
         }
+        // Pinned with the header so suggestions stay reachable while scrolling the grid.
+        if (query.isBlank() && groupFilter == null && suggestions.isNotEmpty()) {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp)) {
+                Text(
+                    "Suggested now", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(suggestions.size, key = { suggestions[it].id }) { i ->
+                        val a = suggestions[i]
+                        AssistChip(onClick = { switch(a) }, label = { Text(a.name) }, leadingIcon = { ChipIcon(a) })
+                    }
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(if (compact) 64.dp else 96.dp),
             state = gridState,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Always present (possibly empty) so the grid stays anchored at the top when suggestions
-            // load after the first frame; otherwise the row would be inserted above the viewport.
-            item(span = { GridItemSpan(maxLineSpan) }, key = "suggested") {
-                if (query.isBlank() && groupFilter == null && suggestions.isNotEmpty()) {
-                    Column(Modifier.padding(vertical = 2.dp)) {
-                        Text(
-                            "Suggested now", style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(suggestions.size, key = { suggestions[it].id }) { i ->
-                                val a = suggestions[i]
-                                AssistChip(onClick = { switch(a) }, label = { Text(a.name) }, leadingIcon = { ChipIcon(a) })
-                            }
-                        }
-                    }
-                }
-            }
             if (sections.all { it.activities.isEmpty() }) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "nomatch") {
                     Text(

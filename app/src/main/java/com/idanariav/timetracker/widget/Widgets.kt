@@ -84,6 +84,8 @@ suspend fun refreshWidgets(context: Context) {
 /** Per-widget settings, stored in each widget's Glance state (written by [WidgetConfigActivity]). */
 object WidgetPrefs {
     val OPACITY = intPreferencesKey("opacity") // 0..100
+    /** How see-through activity tiles are, 0..100; at 100 only the icon and name remain. */
+    val TILE_TRANSPARENCY = intPreferencesKey("tileTransparency")
     val COMPACT = booleanPreferencesKey("compact")
     val GROUPED = booleanPreferencesKey("grouped")
     /** Comma-separated group ids to show (Activities widget); empty = all groups. -1 = ungrouped. */
@@ -195,9 +197,10 @@ private fun CurrentHeader(running: Session?, current: ActivityItem?, today: List
 }
 
 @Composable
-private fun Tile(a: ActivityItem, active: Boolean, t: Tiles) {
+private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, transparency: Int) {
     val c = Color(a.color)
-    val bg = if (active) c else c.copy(alpha = 0.28f)
+    // The running tile stays solid so it remains identifiable at any transparency.
+    val bg = if (active) c else c.copy(alpha = 0.28f * (1f - transparency.coerceIn(0, 100) / 100f))
     Box(GlanceModifier.fillMaxWidth().padding(2.dp)) {
         Column(
             GlanceModifier.fillMaxWidth().height(t.height.dp).cornerRadius(12.dp).background(bg)
@@ -219,9 +222,9 @@ private fun Tile(a: ActivityItem, active: Boolean, t: Tiles) {
 
 /** A full-width row of [cols] equal cells (padding cells keep sizes equal on the last row). */
 @Composable
-private fun TileRow(items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles) {
+private fun TileRow(items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles, transparency: Int) {
     Row(GlanceModifier.fillMaxWidth()) {
-        items.forEach { a -> Box(GlanceModifier.defaultWeight()) { Tile(a, a.id == runningId, t) } }
+        items.forEach { a -> Box(GlanceModifier.defaultWeight()) { Tile(a, a.id == runningId, t, transparency) } }
         repeat(cols - items.size) { Spacer(GlanceModifier.defaultWeight()) }
     }
 }
@@ -247,6 +250,7 @@ class ActivityWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             val opacity = prefs[WidgetPrefs.OPACITY] ?: WidgetPrefs.DEFAULT_OPACITY
             val t = if (prefs[WidgetPrefs.COMPACT] == true) Compact else Normal
+            val transparency = prefs[WidgetPrefs.TILE_TRANSPARENCY] ?: 0
             val grouped = prefs[WidgetPrefs.GROUPED] ?: true
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val groups by remember { Graph.dao.groups() }.collectAsState(emptyList())
@@ -271,7 +275,7 @@ class ActivityWidget : GlanceAppWidget() {
                                 item(itemId++) { GroupLabel(section.group) }
                             }
                             section.activities.chunked(cols).forEach { row ->
-                                item(itemId++) { TileRow(row, cols, running?.activityId, t) }
+                                item(itemId++) { TileRow(row, cols, running?.activityId, t, transparency) }
                             }
                         }
                     }
@@ -290,6 +294,7 @@ class SmartWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             val opacity = prefs[WidgetPrefs.OPACITY] ?: WidgetPrefs.DEFAULT_OPACITY
             val t = if (prefs[WidgetPrefs.COMPACT] == true) Compact else Normal
+            val transparency = prefs[WidgetPrefs.TILE_TRANSPARENCY] ?: 0
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val running by remember { Graph.dao.running() }.collectAsState(null)
             val suggestions by remember { Graph.suggestionFlow(12) }.collectAsState(emptyList())
@@ -303,7 +308,7 @@ class SmartWidget : GlanceAppWidget() {
                     CurrentHeader(running, current, today)
                     Spacer(GlanceModifier.height(4.dp))
                     suggestions.take(cols * rows).chunked(cols).forEach { line ->
-                        TileRow(line, cols, null, t)
+                        TileRow(line, cols, null, t, transparency)
                     }
                 }
             }
