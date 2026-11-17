@@ -51,7 +51,7 @@ private const val MIN = 60_000L
 
 /**
  * Add/edit a log entry. Start/end get ±15/30 nudges plus anchors:
- * Start "Last" = end of the previous entry; End "Last" = latest end logged by any other entry;
+ * "Last" (both Start and End) = end of the previous entry, so "Last" then "+30" logs a 30-min block;
  * "Next" = start of the following entry; "Now".
  * Saving trims or splits whatever it overlaps (see planOverlaps).
  */
@@ -70,14 +70,12 @@ fun SessionEditorSheet(initial: Session, onDismiss: () -> Unit) {
     var note by remember { mutableStateOf(initial.note) }
     var prevEnd by remember { mutableStateOf<Long?>(null) }
     var nextStart by remember { mutableStateOf<Long?>(null) }
-    var lastEnd by remember { mutableStateOf<Long?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(initial) {
         prevEnd = Graph.dao.prevEnd(initial.startTime, initial.id)
         nextStart = initial.endTime?.let { Graph.dao.nextStart(it, initial.id) }
-        lastEnd = Graph.dao.prevEnd(System.currentTimeMillis(), initial.id)
         loaded = true
     }
 
@@ -129,7 +127,7 @@ fun SessionEditorSheet(initial: Session, onDismiss: () -> Unit) {
             } else {
                 TimeAdjuster(
                     label = "End", value = end!!, onChange = { end = it }, now = now,
-                    anchors = listOf("Last" to lastEnd?.takeIf { it > start }, "Next" to nextStart),
+                    anchors = listOf("Last" to prevEnd, "Next" to nextStart),
                     onPicked = { h, m -> end = endTimeAfter(start, h, m) },
                 )
             }
