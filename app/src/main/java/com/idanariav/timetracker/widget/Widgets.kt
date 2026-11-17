@@ -87,6 +87,8 @@ object WidgetPrefs {
     /** How see-through activity tiles are, 0..100; at 100 only the icon and name remain. */
     val TILE_TRANSPARENCY = intPreferencesKey("tileTransparency")
     val COMPACT = booleanPreferencesKey("compact")
+    /** Color the icons with the activity color on a clear background, instead of tinting the tile. */
+    val COLOR_ICONS = booleanPreferencesKey("colorIcons")
     val GROUPED = booleanPreferencesKey("grouped")
     /** Comma-separated group ids to show (Activities widget); empty = all groups. -1 = ungrouped. */
     val GROUP_IDS = stringPreferencesKey("groupIds")
@@ -196,11 +198,20 @@ private fun CurrentHeader(running: Session?, current: ActivityItem?, today: List
     }
 }
 
+/** How inactive tiles are drawn (per widget). */
+private class TileStyle(val transparency: Int, val colorIcons: Boolean)
+
+private fun Preferences.tileStyle() = TileStyle(this[WidgetPrefs.TILE_TRANSPARENCY] ?: 0, this[WidgetPrefs.COLOR_ICONS] ?: false)
+
 @Composable
-private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, transparency: Int) {
+private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, style: TileStyle) {
     val c = Color(a.color)
-    // The running tile stays solid so it remains identifiable at any transparency.
-    val bg = if (active) c else c.copy(alpha = 0.28f * (1f - transparency.coerceIn(0, 100) / 100f))
+    // The running tile stays solid so it remains identifiable in any style.
+    val bg = when {
+        active -> c
+        style.colorIcons -> Color.Transparent
+        else -> c.copy(alpha = 0.28f * (1f - style.transparency.coerceIn(0, 100) / 100f))
+    }
     Box(GlanceModifier.fillMaxWidth().padding(2.dp)) {
         Column(
             GlanceModifier.fillMaxWidth().height(t.height.dp).cornerRadius(12.dp).background(bg)
@@ -208,7 +219,15 @@ private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, transparency: Int) 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WidgetIcon(a.icon, if (active) contentColor(c) else GlanceTheme.colors.onSurface, t.icon)
+            WidgetIcon(
+                a.icon,
+                when {
+                    active -> contentColor(c)
+                    style.colorIcons -> ColorProvider(c)
+                    else -> GlanceTheme.colors.onSurface
+                },
+                t.icon,
+            )
             Text(
                 a.name, maxLines = 1,
                 style = TextStyle(
@@ -222,9 +241,9 @@ private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, transparency: Int) 
 
 /** A full-width row of [cols] equal cells (padding cells keep sizes equal on the last row). */
 @Composable
-private fun TileRow(items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles, transparency: Int) {
+private fun TileRow(items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles, style: TileStyle) {
     Row(GlanceModifier.fillMaxWidth()) {
-        items.forEach { a -> Box(GlanceModifier.defaultWeight()) { Tile(a, a.id == runningId, t, transparency) } }
+        items.forEach { a -> Box(GlanceModifier.defaultWeight()) { Tile(a, a.id == runningId, t, style) } }
         repeat(cols - items.size) { Spacer(GlanceModifier.defaultWeight()) }
     }
 }
@@ -250,7 +269,7 @@ class ActivityWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             val opacity = prefs[WidgetPrefs.OPACITY] ?: WidgetPrefs.DEFAULT_OPACITY
             val t = if (prefs[WidgetPrefs.COMPACT] == true) Compact else Normal
-            val transparency = prefs[WidgetPrefs.TILE_TRANSPARENCY] ?: 0
+            val style = prefs.tileStyle()
             val grouped = prefs[WidgetPrefs.GROUPED] ?: true
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val groups by remember { Graph.dao.groups() }.collectAsState(emptyList())
@@ -275,7 +294,7 @@ class ActivityWidget : GlanceAppWidget() {
                                 item(itemId++) { GroupLabel(section.group) }
                             }
                             section.activities.chunked(cols).forEach { row ->
-                                item(itemId++) { TileRow(row, cols, running?.activityId, t, transparency) }
+                                item(itemId++) { TileRow(row, cols, running?.activityId, t, style) }
                             }
                         }
                     }
@@ -294,7 +313,7 @@ class SmartWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             val opacity = prefs[WidgetPrefs.OPACITY] ?: WidgetPrefs.DEFAULT_OPACITY
             val t = if (prefs[WidgetPrefs.COMPACT] == true) Compact else Normal
-            val transparency = prefs[WidgetPrefs.TILE_TRANSPARENCY] ?: 0
+            val style = prefs.tileStyle()
             val acts by remember { Graph.dao.allActivities() }.collectAsState(emptyList())
             val running by remember { Graph.dao.running() }.collectAsState(null)
             val suggestions by remember { Graph.suggestionFlow(12) }.collectAsState(emptyList())
@@ -308,7 +327,7 @@ class SmartWidget : GlanceAppWidget() {
                     CurrentHeader(running, current, today)
                     Spacer(GlanceModifier.height(4.dp))
                     suggestions.take(cols * rows).chunked(cols).forEach { line ->
-                        TileRow(line, cols, null, t, transparency)
+                        TileRow(line, cols, null, t, style)
                     }
                 }
             }
@@ -336,7 +355,9 @@ class QuickWidget : GlanceAppWidget() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (current != null) {
+                    if (current != null && prefs[WidgetPrefs.COLOR_ICONS] == true) {
+                        WidgetIcon(current.icon, ColorProvider(Color(current.color)), 30)
+                    } else if (current != null) {
                         val c = Color(current.color)
                         Box(
                             GlanceModifier.size(40.dp).cornerRadius(20.dp).background(c),

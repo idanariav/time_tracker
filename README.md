@@ -32,10 +32,13 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # signed with the
 - **Notification** — ongoing, silent, live chronometer with Stop + two suggested switches.
 - **Widgets** — *Activities* (current + all activities, sectioned by group), *Smart suggestions* (rule- and habit-based;
   refreshes every 15 min) and a 1×1 *Quick pick* (current activity; tap for top 3 suggestions + searchable list).
-  Each widget has its own settings (background opacity, compact tiles, sectioning, and for *Activities* which groups
-  to show), shown when placed and via reconfigure.
-- **Smart rules** — two kinds, each suggesting one or more activities in a chosen order: *time of day* (days + window,
-  may cross midnight) and *while activity X is running* (e.g. while Work → Email, Commute; these rank first). Empty slots are filled from what you usually start around this time (last 4 weeks).
+  Each widget has its own settings (background opacity, compact tiles, colored icons instead of colored tiles,
+  sectioning, and for *Activities* which groups to show), shown when placed and via reconfigure.
+- **Smart rules** — each suggests one or more activities in a chosen order when its conditions hold: *while any of
+  these activities is running* (e.g. while Work or Study → Email, Commute) and/or *at these times* (one or more
+  windows of days + hours, may cross midnight; any window counts). Combine both for e.g. "on Sundays, while Work runs
+  → Gym". Activity + time rules rank first, then activity-only, then time-only. Empty slots are filled from what you
+  usually start around this time (last 4 weeks).
 - **NFC** — Settings → Activities → (activity) → *Write NFC tag*. Tapping the tag toggles that activity.
 - **Launcher shortcuts** — long-press the app icon for the first 4 activities.
 

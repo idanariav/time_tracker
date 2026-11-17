@@ -60,24 +60,30 @@ data class Session(
     val note: String = "",
 )
 
+/** A weekly time window: the given [days] (bit 0 = Monday … bit 6 = Sunday) between [startMinute] and
+ * [endMinute] (minutes of day; may wrap past midnight, belonging to the start day; equal values = all day). */
+data class TimeWindow(
+    val days: Int = Rule.ALL_DAYS,
+    val startMinute: Int = 0,
+    val endMinute: Int = 0,
+)
+
 /**
- * Suggestion rule: when it matches, suggest [suggestIds] (in that order). Two kinds of trigger:
- *  - time: the given [days] (bit 0 = Monday … bit 6 = Sunday) between [startMinute] and [endMinute]
- *    (minutes of day; may wrap past midnight; equal values = all day);
- *  - activity: [afterActivityId] is currently running (stored as all-day, every day).
+ * Suggestion rule: when it matches, suggest [suggestIds] (in that order). It matches when both conditions hold:
+ *  - activity: one of [afterActivityIds] is currently running (empty = any, including nothing running);
+ *  - time: now falls in any of [windows] (empty = any time).
+ * At least one condition is set (enforced by the editor), e.g. "Sundays 18–22 while Work or Study runs".
  */
 @Entity(tableName = "rules")
 data class Rule(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val suggestIds: List<Long>,
-    val days: Int = ALL_DAYS,
-    val startMinute: Int = 0,
-    val endMinute: Int = 0,
-    val afterActivityId: Long? = null,
+    val afterActivityIds: List<Long> = emptyList(),
+    val windows: List<TimeWindow> = emptyList(),
     val enabled: Boolean = true,
     val sortOrder: Int = 0,
 ) {
-    val isActivityTrigger: Boolean get() = afterActivityId != null
+    val hasActivityCondition: Boolean get() = afterActivityIds.isNotEmpty()
 
     companion object {
         const val ALL_DAYS = 0b1111111
@@ -91,4 +97,15 @@ class Converters {
 
     @androidx.room.TypeConverter
     fun stringToIds(s: String): List<Long> = s.split(',').mapNotNull { it.trim().toLongOrNull() }
+
+    /** "days:start-end;…", e.g. "31:420-540" = weekdays 07:00–09:00. */
+    @androidx.room.TypeConverter
+    fun windowsToString(ws: List<TimeWindow>): String = ws.joinToString(";") { "${it.days}:${it.startMinute}-${it.endMinute}" }
+
+    @androidx.room.TypeConverter
+    fun stringToWindows(s: String): List<TimeWindow> = s.split(';').mapNotNull { w ->
+        val (days, range) = w.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+        val (a, b) = range.split('-').takeIf { it.size == 2 } ?: return@mapNotNull null
+        TimeWindow(days.toIntOrNull() ?: return@mapNotNull null, a.toIntOrNull() ?: return@mapNotNull null, b.toIntOrNull() ?: return@mapNotNull null)
+    }
 }

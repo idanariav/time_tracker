@@ -101,12 +101,15 @@ class Tracker(private val context: Context, private val db: AppDatabase, private
     suspend fun deleteActivity(id: Long) {
         db.withTransaction {
             dao.deleteSessionsFor(id)
-            // Drop the activity from rules; remove rules it triggers or that suggest nothing else.
+            // Drop the activity from rules; remove rules left with no trigger activity (they'd silently
+            // broaden to "any activity") or nothing to suggest.
             dao.rulesOnce().forEach { r ->
                 val left = r.suggestIds - id
+                val after = r.afterActivityIds - id
                 when {
-                    r.afterActivityId == id || left.isEmpty() -> dao.deleteRule(r.id)
-                    left.size != r.suggestIds.size -> dao.putRule(r.copy(suggestIds = left))
+                    left.isEmpty() || (r.hasActivityCondition && after.isEmpty()) -> dao.deleteRule(r.id)
+                    left != r.suggestIds || after != r.afterActivityIds ->
+                        dao.putRule(r.copy(suggestIds = left, afterActivityIds = after))
                 }
             }
             dao.deleteLinksForActivity(id)

@@ -7,9 +7,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.composables.icons.lucide.Clock
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SegmentedButton
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Plus
@@ -84,6 +81,7 @@ import com.idanariav.timetracker.data.ActivityItem
 import com.idanariav.timetracker.data.Goal
 import com.idanariav.timetracker.data.Group
 import com.idanariav.timetracker.data.Rule
+import com.idanariav.timetracker.data.TimeWindow
 import com.idanariav.timetracker.domain.formatDuration
 import com.idanariav.timetracker.link.Links
 import com.idanariav.timetracker.link.NfcTags
@@ -674,9 +672,8 @@ private fun dayBitsFrom(weekStart: DayOfWeek) = (0 until 7).map { (weekStart.val
 
 private fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
 
-/** "22:00 – 02:00 · every day" for time rules, "While Work is running" for activity rules. */
-private fun Rule.triggerText(byId: Map<Long, ActivityItem>, weekStart: DayOfWeek): String {
-    afterActivityId?.let { return "While ${byId[it]?.name ?: "(deleted)"} is running" }
+/** "22:00 – 02:00 · every day". */
+private fun TimeWindow.text(weekStart: DayOfWeek): String {
     val time = if (startMinute == endMinute) "All day" else TimeFmt.range(hm(startMinute), hm(endMinute))
     val d = when (days) {
         Rule.ALL_DAYS -> "every day"
@@ -685,6 +682,16 @@ private fun Rule.triggerText(byId: Map<Long, ActivityItem>, weekStart: DayOfWeek
         else -> dayBitsFrom(weekStart).filter { days and (1 shl it) != 0 }.joinToString(" ") { DayLabels[it] }
     }
     return "$time · $d"
+}
+
+/** "While Work or Study is running · 18:00 – 22:00 · Su", one line per condition. */
+private fun Rule.triggerText(byId: Map<Long, ActivityItem>, weekStart: DayOfWeek): String {
+    val parts = mutableListOf<String>()
+    if (hasActivityCondition) {
+        parts += "While " + afterActivityIds.map { byId[it]?.name ?: "(deleted)" }.joinToString(" or ") + " is running"
+    }
+    if (windows.isNotEmpty()) parts += windows.joinToString(", or ") { it.text(weekStart) }
+    return parts.joinToString("\n")
 }
 
 @Composable
@@ -697,20 +704,21 @@ fun RulesScreen(onBack: () -> Unit) {
     val weekStart = Graph.prefs.settings.collectAsState().value.weekStart
     SubScreen(
         "Smart suggestions", onBack,
-        fab = { editing = Rule(suggestIds = emptyList(), startMinute = 22 * 60, endMinute = 6 * 60) },
+        fab = { editing = Rule(suggestIds = emptyList(), windows = listOf(TimeWindow(startMinute = 22 * 60, endMinute = 6 * 60))) },
     ) { p ->
         LazyColumn(contentPadding = p) {
             item {
                 Text(
                     "The Track tab, widgets, quick pick and notification suggest activities from rules that match now — " +
-                        "“while X is running” rules first — then fill in with what you usually do around this time.",
+                        "rules combining an activity and a time first, then “while X is running”, then time-only — " +
+                        "then fill in with what you usually do around this time.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
             }
             items(rules, key = { it.id }) { r ->
-                val trigger = r.afterActivityId?.let { byId[it] }
+                val trigger = r.afterActivityIds.firstOrNull()?.let { byId[it] }
                 ListItem(
                     modifier = Modifier.clickable { editing = r },
                     leadingContent = {
@@ -738,69 +746,89 @@ fun RulesScreen(onBack: () -> Unit) {
     editing?.let { RuleDialog(it, acts.filter { a -> !a.archived }, groups, weekStart) { editing = null } }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+/**
+ * Rule editor: an optional "while any of these is running" condition AND optional time windows (any of them).
+ * At least one condition is required; combining both gives e.g. "on Sundays, while Work runs → Gym".
+ */
 @Composable
 private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Group>, weekStart: DayOfWeek, onDismiss: () -> Unit) {
     var pickTrigger by remember { mutableStateOf(false) }
     var pickSuggest by remember { mutableStateOf(false) }
     val actById = acts.associateBy { it.id }
     val scope = rememberCoroutineScope()
-    var byActivity by remember { mutableStateOf(initial.isActivityTrigger) }
-    var after by remember { mutableStateOf(initial.afterActivityId) }
+    var after by remember { mutableStateOf(initial.afterActivityIds) }
+    var windows by remember { mutableStateOf(initial.windows) }
     var suggestIds by remember { mutableStateOf(initial.suggestIds) }
-    var start by remember { mutableIntStateOf(initial.startMinute) }
-    var end by remember { mutableIntStateOf(initial.endMinute) }
-    var days by remember { mutableIntStateOf(initial.days) }
-    var picking by remember { mutableStateOf<String?>(null) }
-    val valid = suggestIds.isNotEmpty() && if (byActivity) after != null else days != 0
+    /** (window index, "start"/"end") being edited in the time picker. */
+    var picking by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    val valid = suggestIds.isNotEmpty() && (after.isNotEmpty() || windows.isNotEmpty()) && windows.all { it.days != 0 }
+    fun setWindow(i: Int, w: TimeWindow) { windows = windows.toMutableList().also { it[i] = w } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.id == 0L) "New rule" else "Edit rule") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("Time of day", "After activity").forEachIndexed { i, l ->
-                        SegmentedButton(
-                            selected = byActivity == (i == 1), onClick = { byActivity = i == 1 },
-                            shape = SegmentedButtonDefaults.itemShape(i, 2),
-                        ) { Text(l) }
-                    }
+                PickerField(
+                    "While any of these is running", null, onClick = { pickTrigger = true },
+                    summary = after.mapNotNull { actById[it]?.name }.joinToString(" or ").ifEmpty { "Any activity" },
+                )
+                if (after.isNotEmpty()) {
+                    TextButton(onClick = { after = emptyList() }) { Text("Clear activity condition") }
                 }
-                if (byActivity) {
-                    Spacer(Modifier.height(12.dp))
-                    PickerField("While this is running", after?.let { actById[it] }, onClick = { pickTrigger = true })
-                } else {
-                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("From")
-                        TextButton(onClick = { picking = "start" }) { Text(hm(start), style = MaterialTheme.typography.titleMedium) }
-                        Text("to")
-                        TextButton(onClick = { picking = "end" }) { Text(hm(end), style = MaterialTheme.typography.titleMedium) }
-                    }
+                Text("At these times", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+                if (windows.isEmpty()) {
                     Text(
-                        "Same start and end = all day. Windows can cross midnight.",
-                        style = MaterialTheme.typography.bodySmall,
+                        "Any time", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text("On", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+                }
+                windows.forEachIndexed { i, w ->
+                    if (i > 0) {
+                        Text(
+                            "or", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("From")
+                        TextButton(onClick = { picking = i to "start" }) { Text(hm(w.startMinute), style = MaterialTheme.typography.titleMedium) }
+                        Text("to")
+                        TextButton(onClick = { picking = i to "end" }) { Text(hm(w.endMinute), style = MaterialTheme.typography.titleMedium) }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { windows = windows.filterIndexed { j, _ -> j != i } }) {
+                            Icon(Lucide.Trash2, "Remove time window", Modifier.size(18.dp))
+                        }
+                    }
                     // One fixed row of equal cells: chips wrapped in the narrow dialog, splitting the weekend.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        dayBitsFrom(weekStart).forEach { i ->
-                            val l = DayLabels[i]
-                            val on = days and (1 shl i) != 0
+                        dayBitsFrom(weekStart).forEach { b ->
+                            val on = w.days and (1 shl b) != 0
                             Box(
                                 Modifier.weight(1f).aspectRatio(1f).clip(CircleShape)
                                     .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { days = days xor (1 shl i) },
+                                    .clickable { setWindow(i, w.copy(days = w.days xor (1 shl b))) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    l, style = MaterialTheme.typography.labelMedium,
+                                    DayLabels[b], style = MaterialTheme.typography.labelMedium,
                                     color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
+                }
+                TextButton(onClick = { windows = windows + TimeWindow(startMinute = 9 * 60, endMinute = 17 * 60) }) {
+                    Icon(Lucide.Plus, null, Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Add time window")
+                }
+                if (windows.isNotEmpty()) {
+                    Text(
+                        "Same start and end = all day. Windows can cross midnight.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 PickerField(
@@ -818,13 +846,7 @@ private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Gro
         confirmButton = {
             TextButton(enabled = valid, onClick = {
                 scope.launch {
-                    Graph.tracker.saveRule(
-                        if (byActivity) {
-                            initial.copy(suggestIds = suggestIds, afterActivityId = after, days = Rule.ALL_DAYS, startMinute = 0, endMinute = 0)
-                        } else {
-                            initial.copy(suggestIds = suggestIds, afterActivityId = null, days = days, startMinute = start, endMinute = end)
-                        },
-                    )
+                    Graph.tracker.saveRule(initial.copy(suggestIds = suggestIds, afterActivityIds = after, windows = windows))
                     onDismiss()
                 }
             }) { Text("Save") }
@@ -833,21 +855,22 @@ private fun RuleDialog(initial: Rule, acts: List<ActivityItem>, groups: List<Gro
     )
     if (pickTrigger) {
         ActivityPickerSheet(
-            "While this is running", acts, groups, listOfNotNull(after), multi = false,
+            "While any of these is running", acts, groups, after, multi = true,
             onDismiss = { pickTrigger = false },
-            onConfirm = { ids -> after = ids.first(); suggestIds = suggestIds - ids.first() },
+            onConfirm = { ids -> after = ids; suggestIds = suggestIds - ids.toSet() },
         )
     }
     if (pickSuggest) {
         ActivityPickerSheet(
-            "Suggest (tap in order)", acts.filter { !byActivity || it.id != after }, groups, suggestIds, multi = true,
+            "Suggest (tap in order)", acts.filter { it.id !in after }, groups, suggestIds, multi = true,
             showOrder = true, onDismiss = { pickSuggest = false }, onConfirm = { suggestIds = it },
         )
     }
-    picking?.let { which ->
-        val m = if (which == "start") start else end
+    picking?.let { (i, which) ->
+        val w = windows[i]
+        val m = if (which == "start") w.startMinute else w.endMinute
         TimePickDialog(m / 60, m % 60, onDismiss = { picking = null }) { h, min ->
-            if (which == "start") start = h * 60 + min else end = h * 60 + min
+            setWindow(i, if (which == "start") w.copy(startMinute = h * 60 + min) else w.copy(endMinute = h * 60 + min))
         }
     }
 }

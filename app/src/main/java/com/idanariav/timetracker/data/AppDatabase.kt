@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Group::class, Goal::class, GoalActivity::class, ActivityItem::class, Session::class, Rule::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -80,6 +80,28 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "INSERT INTO rules_new (id, suggestIds, days, startMinute, endMinute, afterActivityId, enabled, sortOrder) " +
                         "SELECT id, CAST(activityId AS TEXT), days, startMinute, endMinute, afterActivityId, enabled, sortOrder FROM rules",
+                )
+                db.execSQL("DROP TABLE rules")
+                db.execSQL("ALTER TABLE rules_new RENAME TO rules")
+            }
+        }
+
+        /**
+         * v5: a rule combines an activity condition (any of several running activities) with any number of
+         * time windows. Old activity rules keep no window (any time); old time rules become one window.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `rules_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`suggestIds` TEXT NOT NULL, `afterActivityIds` TEXT NOT NULL, `windows` TEXT NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "INSERT INTO rules_new (id, suggestIds, afterActivityIds, windows, enabled, sortOrder) " +
+                        "SELECT id, suggestIds, COALESCE(CAST(afterActivityId AS TEXT), ''), " +
+                        "CASE WHEN afterActivityId IS NULL THEN days || ':' || startMinute || '-' || endMinute ELSE '' END, " +
+                        "enabled, sortOrder FROM rules",
                 )
                 db.execSQL("DROP TABLE rules")
                 db.execSQL("ALTER TABLE rules_new RENAME TO rules")

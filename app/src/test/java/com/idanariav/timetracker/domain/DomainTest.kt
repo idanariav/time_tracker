@@ -4,6 +4,7 @@ import com.idanariav.timetracker.data.ActivityItem
 import com.idanariav.timetracker.data.GoalActivity
 import com.idanariav.timetracker.data.Group
 import com.idanariav.timetracker.data.Rule
+import com.idanariav.timetracker.data.TimeWindow
 import com.idanariav.timetracker.data.Session
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,7 +123,7 @@ class SuggestTest {
 
     @Test fun wrappingWindowUsesStartDay() {
         // Fri 22:00 → 02:00 rule (Friday only)
-        val r = Rule(suggestIds = listOf(1), days = 1 shl 4, startMinute = 22 * 60, endMinute = 2 * 60)
+        val r = Rule(suggestIds = listOf(1), windows = listOf(TimeWindow(days = 1 shl 4, startMinute = 22 * 60, endMinute = 2 * 60)))
         assertTrue(ruleMatches(r, LocalDateTime.of(2026, 11, 13, 23, 0), null)) // Fri 23:00
         assertTrue(ruleMatches(r, LocalDateTime.of(2026, 11, 14, 1, 0), null)) // Sat 01:00
         assertFalse(ruleMatches(r, LocalDateTime.of(2026, 11, 15, 1, 0), null)) // Sun 01:00
@@ -130,15 +131,48 @@ class SuggestTest {
     }
 
     @Test fun afterActivityCondition() {
-        val r = Rule(suggestIds = listOf(3), afterActivityId = 2)
+        val r = Rule(suggestIds = listOf(3), afterActivityIds = listOf(2))
         val now = LocalDateTime.of(2026, 11, 12, 18, 0)
         assertTrue(ruleMatches(r, now, 2))
         assertFalse(ruleMatches(r, now, 1))
+        assertFalse(ruleMatches(r, now, null))
+    }
+
+    @Test fun anyOfSeveralTriggerActivities() {
+        val r = Rule(suggestIds = listOf(3), afterActivityIds = listOf(1, 2))
+        val now = LocalDateTime.of(2026, 11, 12, 18, 0)
+        assertTrue(ruleMatches(r, now, 1))
+        assertTrue(ruleMatches(r, now, 2))
+        assertFalse(ruleMatches(r, now, 3))
+    }
+
+    @Test fun activityAndTimeMustBothHold() {
+        // Sundays (bit 6), all day, while Work (2) runs.
+        val r = Rule(suggestIds = listOf(3), afterActivityIds = listOf(2), windows = listOf(TimeWindow(days = 1 shl 6)))
+        val sunday = LocalDateTime.of(2026, 11, 15, 18, 0)
+        val monday = LocalDateTime.of(2026, 11, 16, 18, 0)
+        assertTrue(ruleMatches(r, sunday, 2))
+        assertFalse(ruleMatches(r, sunday, 1))
+        assertFalse(ruleMatches(r, monday, 2))
+    }
+
+    @Test fun anyOfSeveralWindows() {
+        val r = Rule(
+            suggestIds = listOf(1),
+            windows = listOf(
+                TimeWindow(days = 0b0011111, startMinute = 7 * 60, endMinute = 9 * 60), // weekdays 7–9
+                TimeWindow(days = 0b1100000, startMinute = 9 * 60, endMinute = 11 * 60), // weekends 9–11
+            ),
+        )
+        assertTrue(ruleMatches(r, LocalDateTime.of(2026, 11, 16, 8, 0), null)) // Mon 08:00
+        assertFalse(ruleMatches(r, LocalDateTime.of(2026, 11, 16, 10, 0), null)) // Mon 10:00
+        assertTrue(ruleMatches(r, LocalDateTime.of(2026, 11, 15, 10, 0), null)) // Sun 10:00
+        assertFalse(ruleMatches(r, LocalDateTime.of(2026, 11, 15, 8, 0), null)) // Sun 08:00
     }
 
     @Test fun rulesFirstThenHistoryAndRunningExcluded() {
         val now = LocalDateTime.of(2026, 11, 12, 22, 30)
-        val rule = Rule(suggestIds = listOf(1), startMinute = 22 * 60, endMinute = 6 * 60)
+        val rule = Rule(suggestIds = listOf(1), windows = listOf(TimeWindow(startMinute = 22 * 60, endMinute = 6 * 60)))
         val historyStart = LocalDateTime.of(2026, 11, 11, 22, 15).toInstant(UTC).toEpochMilli()
         val history = listOf(Session(1, 3, historyStart, historyStart + 60 * M))
         val out = suggest(acts, listOf(rule), history, running = Session(9, 2, 0, null), now, 5, UTC)
@@ -149,8 +183,8 @@ class SuggestTest {
         val acts4 = acts + ActivityItem(4, "Email", "Mail", 0)
         val now = LocalDateTime.of(2026, 11, 12, 22, 30)
         val rules = listOf(
-            Rule(suggestIds = listOf(1), startMinute = 22 * 60, endMinute = 6 * 60), // time: Sleep
-            Rule(suggestIds = listOf(4, 3), afterActivityId = 2), // while Work: Email, TV
+            Rule(suggestIds = listOf(1), windows = listOf(TimeWindow(startMinute = 22 * 60, endMinute = 6 * 60))), // time: Sleep
+            Rule(suggestIds = listOf(4, 3), afterActivityIds = listOf(2)), // while Work: Email, TV
         )
         val whileWork = suggest(acts4, rules, emptyList(), running = Session(9, 2, 0, null), now, 3, UTC)
         assertEquals(listOf(4L, 3L, 1L), whileWork.map { it.id })
@@ -159,10 +193,24 @@ class SuggestTest {
         assertEquals(listOf(1L), whileTv.map { it.id })
     }
 
+    @Test fun combinedRulesRankAboveActivityOnly() {
+        val acts4 = acts + ActivityItem(4, "Email", "Mail", 0)
+        val now = LocalDateTime.of(2026, 11, 12, 22, 30)
+        val rules = listOf(
+            Rule(suggestIds = listOf(4), afterActivityIds = listOf(2)),
+            Rule(suggestIds = listOf(3), afterActivityIds = listOf(2), windows = listOf(TimeWindow(startMinute = 22 * 60, endMinute = 23 * 60))),
+        )
+        val out = suggest(acts4, rules, emptyList(), running = Session(9, 2, 0, null), now, 2, UTC)
+        assertEquals(listOf(3L, 4L), out.map { it.id })
+    }
+
     @Test fun idListRoundTrips() {
         val c = com.idanariav.timetracker.data.Converters()
         assertEquals(listOf(3L, 5L), c.stringToIds(c.idsToString(listOf(3L, 5L))))
         assertEquals(emptyList<Long>(), c.stringToIds(""))
+        val ws = listOf(TimeWindow(31, 420, 540), TimeWindow(96, 0, 0))
+        assertEquals(ws, c.stringToWindows(c.windowsToString(ws)))
+        assertEquals(emptyList<TimeWindow>(), c.stringToWindows(""))
     }
 }
 

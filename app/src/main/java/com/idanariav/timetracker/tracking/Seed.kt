@@ -5,6 +5,7 @@ import com.idanariav.timetracker.data.Goal
 import com.idanariav.timetracker.data.GoalActivity
 import com.idanariav.timetracker.data.Group
 import com.idanariav.timetracker.data.Rule
+import com.idanariav.timetracker.data.TimeWindow
 
 /** First-launch starter set so the app is usable immediately; everything is editable/deletable. */
 object Seed {
@@ -42,10 +43,10 @@ object Seed {
                 val gid = dao.putGoal(g)
                 dao.insertLinks(members.map { GoalActivity(gid, it) })
             }
-            dao.putRule(Rule(suggestIds = listOf(sleep), startMinute = 22 * 60, endMinute = 2 * 60))
-            dao.putRule(Rule(suggestIds = listOf(ids[4]), startMinute = 12 * 60, endMinute = 14 * 60))
+            dao.putRule(Rule(suggestIds = listOf(sleep), windows = listOf(TimeWindow(startMinute = 22 * 60, endMinute = 2 * 60))))
+            dao.putRule(Rule(suggestIds = listOf(ids[4]), windows = listOf(TimeWindow(startMinute = 12 * 60, endMinute = 14 * 60))))
             // Activity trigger example: while Work runs, Email and Commute are likely next.
-            dao.putRule(Rule(suggestIds = listOf(email, ids[5]), afterActivityId = workAct))
+            dao.putRule(Rule(suggestIds = listOf(email, ids[5]), afterActivityIds = listOf(workAct)))
         }
         prefs.seeded = true
     }
