@@ -45,8 +45,10 @@ import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ColumnScope
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -69,6 +71,7 @@ import com.idanariav.timetracker.domain.filterByGroup
 import com.idanariav.timetracker.domain.activityTotalMs
 import com.idanariav.timetracker.domain.startMillis
 import java.time.LocalDate
+import kotlin.math.ceil
 import com.idanariav.timetracker.tracking.Graph
 import com.idanariav.timetracker.ui.MainActivity
 import com.idanariav.timetracker.ui.QuickPickActivity
@@ -119,7 +122,10 @@ private fun surface(opacity: Int): ColorProvider {
     return DayNightColor(day = Color(0xFFF4EFF4).copy(alpha = a), night = Color(0xFF1C1B1F).copy(alpha = a))
 }
 
-private class Tiles(val height: Int, val icon: Int, val text: Int, val cell: Float)
+private class Tiles(val height: Int, val icon: Int, val text: Int, val cell: Float) {
+    /** Smallest row that still shows the icon and one line of name: icon + text line + tile padding. */
+    val minRow get() = icon + text * 1.2f + 4f
+}
 
 private val Normal = Tiles(height = 58, icon = 22, text = 11, cell = 76f)
 private val Compact = Tiles(height = 44, icon = 18, text = 9, cell = 54f)
@@ -136,7 +142,7 @@ private fun WidgetIcon(icon: String, tint: ColorProvider, sizeDp: Int) {
 }
 
 @Composable
-private fun WidgetFrame(opacity: Int, content: @Composable () -> Unit) {
+private fun WidgetFrame(opacity: Int, content: @Composable ColumnScope.() -> Unit) {
     Column(
         GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(16.dp)
             .background(surface(opacity)).padding(8.dp),
@@ -203,8 +209,9 @@ private class TileStyle(val transparency: Int, val colorIcons: Boolean)
 
 private fun Preferences.tileStyle() = TileStyle(this[WidgetPrefs.TILE_TRANSPARENCY] ?: 0, this[WidgetPrefs.COLOR_ICONS] ?: false)
 
+/** [fill]: take the parent's height (rows sharing a fixed area) instead of the fixed [Tiles.height]. */
 @Composable
-private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, style: TileStyle) {
+private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, style: TileStyle, fill: Boolean = false) {
     val c = Color(a.color)
     // The running tile stays solid so it remains identifiable in any style.
     val bg = when {
@@ -212,9 +219,11 @@ private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, style: TileStyle) {
         style.colorIcons -> Color.Transparent
         else -> c.copy(alpha = 0.28f * (1f - style.transparency.coerceIn(0, 100) / 100f))
     }
-    Box(GlanceModifier.fillMaxWidth().padding(2.dp)) {
+    val outer = GlanceModifier.fillMaxWidth().padding(2.dp)
+    Box(if (fill) outer.fillMaxHeight() else outer) {
         Column(
-            GlanceModifier.fillMaxWidth().height(t.height.dp).cornerRadius(12.dp).background(bg)
+            GlanceModifier.fillMaxWidth().let { if (fill) it.fillMaxHeight() else it.height(t.height.dp) }
+                .cornerRadius(12.dp).background(bg)
                 .clickable(switchAction(a.id)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalAlignment = Alignment.CenterVertically,
@@ -241,9 +250,15 @@ private fun Tile(a: ActivityItem, active: Boolean, t: Tiles, style: TileStyle) {
 
 /** A full-width row of [cols] equal cells (padding cells keep sizes equal on the last row). */
 @Composable
-private fun TileRow(items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles, style: TileStyle) {
-    Row(GlanceModifier.fillMaxWidth()) {
-        items.forEach { a -> Box(GlanceModifier.defaultWeight()) { Tile(a, a.id == runningId, t, style) } }
+private fun TileRow(
+    items: List<ActivityItem>, cols: Int, runningId: Long?, t: Tiles, style: TileStyle,
+    modifier: GlanceModifier = GlanceModifier, fill: Boolean = false,
+) {
+    Row(modifier.fillMaxWidth()) {
+        items.forEach { a ->
+            val cell = GlanceModifier.defaultWeight()
+            Box(if (fill) cell.fillMaxHeight() else cell) { Tile(a, a.id == runningId, t, style, fill) }
+        }
         repeat(cols - items.size) { Spacer(GlanceModifier.defaultWeight()) }
     }
 }
@@ -321,13 +336,21 @@ class SmartWidget : GlanceAppWidget() {
             val current = acts.firstOrNull { it.id == running?.activityId }
             val size = LocalSize.current
             val cols = ((size.width.value - 16f) / (t.cell + 8f)).toInt().coerceIn(1, 6)
-            val rows = ((size.height.value - 40f) / (t.height + 6f)).toInt().coerceIn(1, 4)
+            // Rows split the space below the header (frame padding 16 + header ~24 + spacer 4) evenly:
+            // enough rows for the tiles' natural height, but tiles shrink (down to icon + name) before a row is dropped.
+            val avail = size.height.value - 44f
+            val rows = minOf(ceil(avail / (t.height + 4f)).toInt(), (avail / t.minRow).toInt()).coerceIn(1, 4)
             GlanceTheme {
                 WidgetFrame(opacity) {
                     CurrentHeader(running, current, today)
                     Spacer(GlanceModifier.height(4.dp))
-                    suggestions.take(cols * rows).chunked(cols).forEach { line ->
-                        TileRow(line, cols, null, t, style)
+                    Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                        val lines = suggestions.take(cols * rows).chunked(cols)
+                        lines.forEach { line ->
+                            TileRow(line, cols, null, t, style, GlanceModifier.defaultWeight(), fill = true)
+                        }
+                        // Keep row heights equal when there are fewer suggestions than rows.
+                        repeat(rows - lines.size) { Spacer(GlanceModifier.defaultWeight()) }
                     }
                 }
             }
